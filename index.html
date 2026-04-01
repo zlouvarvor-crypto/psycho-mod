@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Hockey ELO Mod by likvers v1.7</title>
+    <style>
+        body { background: #050505; color: #fff; font-family: sans-serif; margin: 0; overflow: hidden; height: 100vh; }
+        #ui { position: absolute; top: 15px; width: 100%; text-align: center; z-index: 10; pointer-events: none; text-transform: uppercase; }
+        #scores { font-size: 24px; font-weight: bold; color: #ff0000; text-shadow: 0 0 10px red; }
+        #eloContainer { font-size: 14px; color: #888; margin-top: 4px; }
+        #eloValue { color: #fff; font-weight: bold; }
+        canvas { display: block; touch-action: none; }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <div id="scores">ИГРОК: <span id="pScore">0</span> | БОТ: <span id="bScore">0</span></div>
+        <div id="eloContainer">ELO: <span id="eloValue">1000</span> <span style="color:#222; margin-left:10px;">by likvers</span></div>
+    </div>
+    <canvas id="game"></canvas>
+
+<script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    let pScore = 0, bScore = 0, maxRounds = 5, gameOver = false, puckInPlay = false;
+    let elo = parseInt(localStorage.getItem('hockey_elo')) || 1000;
+    document.getElementById("eloValue").innerText = elo;
+
+    const puck = { x: canvas.width/2, y: canvas.height/2, dx: 0, dy: 0, r: 14 };
+    const player = { x: canvas.width/2, y: canvas.height - 150, r: 30 };
+    const bot = { x: canvas.width/2, y: 150, r: 30, speed: 4.5 };
+
+    canvas.addEventListener("touchmove", (e) => {
+        if (gameOver) return;
+        const t = e.touches[0];
+        player.x = Math.max(player.r, Math.min(canvas.width - player.r, t.clientX));
+        player.y = Math.max(canvas.height/2 + player.r, Math.min(canvas.height - player.r - 20, t.clientY));
+    });
+
+    function updateElo(win) {
+        elo += win ? 25 : -15;
+        if (elo < 0) elo = 0;
+        localStorage.setItem('hockey_elo', elo);
+        document.getElementById("eloValue").innerText = elo;
+    }
+
+    function reset(winner) {
+        if (winner === 'p') pScore++; else bScore++;
+        document.getElementById("pScore").innerText = pScore;
+        document.getElementById("bScore").innerText = bScore;
+
+        if (pScore >= maxRounds || bScore >= maxRounds) {
+            gameOver = true;
+            let win = pScore >= maxRounds;
+            updateElo(win);
+            setTimeout(() => { 
+                alert(win ? "ХОРОШ! +25 ELO" : "БОТ ТЕБЯ СДЕЛАЛ! -15 ELO"); 
+                location.reload(); 
+            }, 100);
+            return;
+        }
+        puck.x = canvas.width/2; puck.y = canvas.height/2;
+        puck.dx = 0; puck.dy = 0; puckInPlay = false;
+    }
+
+    function update() {
+        if (gameOver) return;
+        puck.x += puck.dx; puck.y += puck.dy;
+        puck.dx *= 0.985; puck.dy *= 0.985; // Трение
+
+        if (puck.x + puck.r > canvas.width || puck.x - puck.r < 0) {
+            puck.dx *= -1;
+            puck.x = (puck.x < puck.r) ? puck.r : canvas.width - puck.r;
+        }
+
+        // УЛУЧШЕННЫЙ БОТ (Логика рывка и границ)
+        let targetX = canvas.width / 2;
+        let targetY = 120;
+
+        if (puckInPlay && puck.y < canvas.height / 2 + 50) {
+            targetX = puck.x + (Math.sin(Date.now() / 500) * 15); // Небольшая погрешность
+            targetY = puck.y - 70;
+            
+            let distToPuck = Math.hypot(puck.x - bot.x, puck.y - bot.y);
+            let currentSpeed = (distToPuck < 120) ? 8 : 4.5; // Рывок при сближении
+            bot.x += (targetX - bot.x) * (currentSpeed * 0.02);
+            bot.y += (targetY - bot.y) * (currentSpeed * 0.02);
+        } else {
+            bot.x += (targetX - bot.x) * 0.07;
+            bot.y += (targetY - bot.y) * 0.07;
+        }
+
+        // Границы для бота
+        if (bot.y > canvas.height / 2 - bot.r) bot.y = canvas.height / 2 - bot.r;
+        if (bot.y < bot.r + 20) bot.y = bot.r + 20;
+        if (bot.x < bot.r) bot.x = bot.r;
+        if (bot.x > canvas.width - bot.r) bot.x = canvas.width - bot.r;
+
+        // Коллизии (Честный удар)
+        [player, bot].forEach(p => {
+            let d = Math.hypot(puck.x - p.x, puck.y - p.y);
+            if (d < puck.r + p.r) {
+                puckInPlay = true;
+                let angle = Math.atan2(puck.y - p.y, puck.x - p.x);
+                let power = 16;
+                puck.dx = Math.cos(angle) * power;
+                puck.dy = Math.sin(angle) * power;
+                puck.x = p.x + (p.r + puck.r + 2) * Math.cos(angle);
+                puck.y = p.y + (p.r + puck.r + 2) * Math.sin(angle);
+            }
+        });
+
+        // Проверка гола
+        const gS = canvas.width * 0.25, gE = canvas.width * 0.75;
+        if (puck.y - puck.r <= 15) {
+            if (puck.x > gS && puck.x < gE) reset('p');
+            else { puck.dy *= -1; puck.y = puck.r + 16; }
+        }
+        if (puck.y + puck.r >= canvas.height - 15) {
+            if (puck.x > gS && puck.x < gE) reset('b');
+            else { puck.dy *= -1; puck.y = canvas.height - puck.r - 16; }
+        }
+    }
+
+    function draw() {
+        ctx.fillStyle = "#000"; ctx.fillRect(0,0,canvas.width, canvas.height);
+        
+        ctx.strokeStyle = "#ff0000"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(0, canvas.height/2); ctx.lineTo(canvas.width, canvas.height/2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(canvas.width/2, canvas.height/2, 60, 0, Math.PI*2); ctx.stroke();
+
+        ctx.lineWidth = 10; ctx.shadowBlur = 15; ctx.shadowColor = "red";
+        ctx.beginPath(); ctx.moveTo(canvas.width*0.25, 15); ctx.lineTo(canvas.width*0.75, 15); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(canvas.width*0.25, canvas.height-15); ctx.lineTo(canvas.width*0.75, canvas.height-15); ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        ctx.beginPath(); ctx.arc(puck.x, puck.y, puck.r, 0, Math.PI*2);
+        ctx.fillStyle = "#f00"; ctx.fill();
+
+        ctx.fillStyle = "#fff";
+        ctx.beginPath(); ctx.arc(player.x, player.y, player.r, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = "#555";
+        ctx.beginPath(); ctx.arc(bot.x, bot.y, bot.r, 0, Math.PI*2); ctx.fill();
+
+        update();
+        requestAnimationFrame(draw);
+    }
+    draw();
+</script>
+</body>
+</html>
